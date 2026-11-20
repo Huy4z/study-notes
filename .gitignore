@@ -1,0 +1,5 @@
+# 本地资料，不入库（paadm 仓库内已有权威副本）
+design/
+paadm-impl-notes.md
+paadm-verification.md
+verification/
