@@ -3,3 +3,6 @@ design/
 paadm-impl-notes.md
 paadm-verification.md
 verification/
+
+# 个人文档（docx 等二进制笔记），不入库
+*.docx
