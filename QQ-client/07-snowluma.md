@@ -595,7 +595,7 @@ bot.onGroupMessage(async (ctx) => {
   需要 root + `ptrace`。日志顺序：`[Hook] auto-load skip … Electron child`（跳过渲染子进程）→ `[Hook] pipe connected: PID=…` → `[Hook] awaiting login` → `[Hook] login detected`。
 - 注入成功的前提是 **QQ 已经在跑**；顺序应为「先起 X → 起 QQ → 起 SnowLuma」，或让 SnowLuma 常驻并等 QQ 出现。
 - 与 AstrBot 的接线：AstrBot 的 `aiocqhttp` 平台是**反向 WS 服务端**，所以 SnowLuma 是客户端：
-  `config/onebot_<uin>.json` 的 `networks.wsClients = [{ name: "astrbot-chat", url: "ws://127.0.0.1:6198/ws", role: "Universal", messageFormat: "array", reconnectIntervalMs: 5000 }]`
+  `config/onebot_<uin>.json` 的 `networks.wsClients = [{ name: "astrbot-main", url: "ws://127.0.0.1:6199/ws", role: "Universal", messageFormat: "array", reconnectIntervalMs: 5000 }]`
   （AstrBot 侧 `ws_reverse_port: 6199` 在容器内，compose 里映射成宿主 `6198`）。
 - WebUI 首次启动会在日志里打印初始密码（`takeInitialPassword`），登录后先记录 EULA/PRIVACY 同意、再改密；改密强度要求 ≥10 位且含大小写与特殊符号。
 - WebUI 自动化接口：`POST /api/login {"password"}` → token；`POST /api/agreements/record-consent {"version"}`；`POST /api/auth/change-password {"oldPassword","newPassword"}`；`GET /api/connections` 看在线适配器；`POST /api/config/<uin>`（body 是完整 OneBotConfig 本体）。
