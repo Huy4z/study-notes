@@ -563,3 +563,49 @@ bot.onGroupMessage(async (ctx) => {
 ---
 
 *本文基于 SnowLuma `95fb1982` 的只读源码撰写；若上游已前进，请以对应版本的 `AGENTS.md` Repository map 与 `packages/*/src` 为准。*
+
+---
+
+## 15. 实测：无头服务器部署（2026-11-26，京东云 2c4g / Ubuntu 24.04）
+
+本节记录在本仓库生产机上的实际落地方式，用来替代「无头部署很难」的旧结论——结论是**可行且已长期跑通**，代价是必须自带图形环境。
+
+### 15.1 前提
+
+| 组件 | 做法 |
+| --- | --- |
+| QQ 客户端 | 官方 deb `linuxqq_3.2.35-54395_amd64.deb` 装到 `/opt/QQ`（**别用改过 `main` 的 NapCat 镜像版**；若拿到的是抽取版，把 `/opt/QQ/resources/app/package.json` 的 `main` 还原成 `./app_launcher/index.js`） |
+| 图形环境 | `Xvfb :99 -screen 0 1280x800x24 -ac` + `openbox`（QQ 是 Electron 应用，无 X 会直接崩） |
+| 远程看屏 | `x11vnc -display :99 -localhost -rfbport 5900 -nopw` + `websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900` |
+| 运行参数 | `/opt/QQ/qq --no-sandbox --disable-gpu --disable-dev-shm-usage`（云主机无 GPU、`/dev/shm` 偏小） |
+| SnowLuma | `dist/` 解包到 `/opt/snowluma`，Node `^24.22.1`（实测 v24.22.3），`launcher.sh` 或 `node index.mjs` |
+
+### 15.2 登录态
+
+- QQ 登录态保存在 `$HOME/.config/QQ`（我们 rsync 过 175 MB 到新机，账号、头像、上次登录都保留了）。
+- 有登录态时 QQ 停在「账号 + 登录按钮」页，**不需要重新扫码**：
+  `DISPLAY=:99 xdotool mousemove 639 494 click 1` 点一下即可，然后 SnowLuma 日志出现
+  `[Hook] login detected: UIN=3074737998`。
+- 没有登录态才需要扫码：noVNC 里打开 QQ 窗口，手机 QQ 扫。二维码会过期（「二维码已过期」+ 刷新按钮）。
+- 掉线/重启后若回到扫码页，说明 `~/.config/QQ` 被清或 QQ 判了异地，重新扫一次即可。
+
+### 15.3 注入与接线
+
+- `SNOWLUMA_HOOK_AUTOLOAD=1`（或 `SNOWLUMA_HOOK_AUTOLOAD_ALL=1`）让 SnowLuma 自动发现 QQ 主进程并注入；
+  需要 root + `ptrace`。日志顺序：`[Hook] auto-load skip … Electron child`（跳过渲染子进程）→ `[Hook] pipe connected: PID=…` → `[Hook] awaiting login` → `[Hook] login detected`。
+- 注入成功的前提是 **QQ 已经在跑**；顺序应为「先起 X → 起 QQ → 起 SnowLuma」，或让 SnowLuma 常驻并等 QQ 出现。
+- 与 AstrBot 的接线：AstrBot 的 `aiocqhttp` 平台是**反向 WS 服务端**，所以 SnowLuma 是客户端：
+  `config/onebot_<uin>.json` 的 `networks.wsClients = [{ name: "astrbot-chat", url: "ws://127.0.0.1:6198/ws", role: "Universal", messageFormat: "array", reconnectIntervalMs: 5000 }]`
+  （AstrBot 侧 `ws_reverse_port: 6199` 在容器内，compose 里映射成宿主 `6198`）。
+- WebUI 首次启动会在日志里打印初始密码（`takeInitialPassword`），登录后先记录 EULA/PRIVACY 同意、再改密；改密强度要求 ≥10 位且含大小写与特殊符号。
+- WebUI 自动化接口：`POST /api/login {"password"}` → token；`POST /api/agreements/record-consent {"version"}`；`POST /api/auth/change-password {"oldPassword","newPassword"}`；`GET /api/connections` 看在线适配器；`POST /api/config/<uin>`（body 是完整 OneBotConfig 本体）。
+
+### 15.4 资源与运维坑
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| 2 GiB 机器整机假死 | QQ(350–450 MB) + SnowLuma(100–150 MB) + AstrBot(370 MB) 再加一个容器就超了；**加上大 swap 反而抖动更凶**。建议 ≥4 GiB |
+| 注入后窗口白屏 | QQ 渲染进程还在启动，等 10–20 s；持续白屏就重启 `qq-client` |
+| 重启后 `qq-client` failed | 检查 `DISPLAY` 是否还没起来（`qq-xvfb` 要先 active），unit 里加 `After=qq-xvfb.service` |
+| SnowLuma 起来但 `awaiting login` 不动 | QQ 还没登录（停在登录页），去 noVNC 点登录/扫码 |
+| WebUI 面板打不开 | 默认只监听 `127.0.0.1:5099`，用 SSH 隧道（本仓库 `scripts/paa-tunnel.sh` 已含 15099→5099） |
